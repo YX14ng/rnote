@@ -36,6 +36,8 @@ impl Default for RenderCompState {
 #[derive(Debug, Clone)]
 pub struct RenderComponent {
     pub(super) state: RenderCompState,
+    // Counts the render tasks started, so a result of an older one can be told apart.
+    pub(super) generation: u64,
     pub(super) images: Vec<Image>,
     #[cfg(feature = "ui")]
     pub(super) rendernodes: Vec<gtk4::gsk::RenderNode>,
@@ -45,6 +47,7 @@ impl Default for RenderComponent {
     fn default() -> Self {
         Self {
             state: RenderCompState::default(),
+            generation: 0,
             images: vec![],
             #[cfg(feature = "ui")]
             rendernodes: vec![],
@@ -83,6 +86,13 @@ impl StrokeStore {
         self.render_components
             .get(key)
             .map(|render_comp| render_comp.state)
+    }
+
+    /// How many render tasks were started for the stroke: the one whose result counts.
+    pub(crate) fn render_generation(&self, key: StrokeKey) -> Option<u64> {
+        self.render_components
+            .get(key)
+            .map(|render_comp| render_comp.generation)
     }
 
     pub(crate) fn set_rendering_dirty(&mut self, key: StrokeKey) {
@@ -226,6 +236,8 @@ impl StrokeStore {
 
             // indicates that a task is now started rendering the stroke
             render_comp.state = RenderCompState::BusyRenderingInTask;
+            render_comp.generation = render_comp.generation.wrapping_add(1);
+            let generation = render_comp.generation;
 
             // Spawn a new thread for image rendering
             rayon::spawn(
@@ -235,6 +247,7 @@ impl StrokeStore {
                             key,
                             images,
                             image_scale,
+                            generation,
                         });
                     }
                     Err(e) => {
@@ -325,6 +338,8 @@ impl StrokeStore {
 
                 // indicates that a task has now started to render the stroke
                 render_comp.state = RenderCompState::BusyRenderingInTask;
+                render_comp.generation = render_comp.generation.wrapping_add(1);
+                let generation = render_comp.generation;
                 let stroke = stroke.clone();
 
                 // Spawn a new thread for image rendering
@@ -335,6 +350,7 @@ impl StrokeStore {
                                 key,
                                 images,
                                 image_scale,
+                                generation,
                             });
                         }
                         Err(e) => {

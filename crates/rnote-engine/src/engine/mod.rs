@@ -136,6 +136,8 @@ pub enum EngineTask {
         images: GeneratedContentImages,
         /// The image scale-factor the render task was using while generating the images.
         image_scale: f64,
+        /// Which render task of the stroke made the images: only the latest one counts.
+        generation: u64,
     },
     /// Appends the images to the rendering of the given stroke.
     ///
@@ -429,8 +431,12 @@ impl Engine {
                 key,
                 images,
                 image_scale,
+                generation,
             } => {
-                if let Some(state) = self.store.render_comp_state(key) {
+                if let Some(state) = self.store.render_comp_state(key)
+                    // A task started before a later one renders the stroke as it was.
+                    && self.store.render_generation(key) == Some(generation)
+                {
                     match state {
                         RenderCompState::Complete | RenderCompState::ForViewport(_) => {
                             // The rendering was already regenerated in the meantime,
@@ -927,3 +933,6 @@ impl Engine {
             .current_pen_style_w_override(&engine_view!(self))
     }
 }
+
+#[cfg(test)]
+mod render_tests;
