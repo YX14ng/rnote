@@ -6,6 +6,9 @@
 //! the strokes on screen with the previous frame's, and only the region they cover is
 //! painted again, from scratch: desk, background, pages, pictures and ink, in the same order
 //! as a whole frame, so it looks the same.
+//!
+//! When the view only moved, by whole pixels, the kept frame is moved along and only the
+//! strips that came into view are drawn, with what changed on the part that stayed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,6 +19,8 @@ use parry2d_f64::math::Vector2;
 use rnote_compose::shapes::Shapeable;
 use rnote_engine::strokes::Stroke;
 
+use rnote_engine::engine::strokecontent::LayeredStroke;
+
 use crate::render::{Scene, Viewport, copy_surface_to_rgba, new_surface};
 
 /// Beyond this share of the view changed, a frame is drawn whole.
@@ -24,12 +29,17 @@ const MOST_OF_THE_VIEW: f64 = 0.5;
 /// Device pixels added around what changed: antialiasing reaches a little past the bounds.
 const MARGIN_PX: f64 = 2.0;
 
+/// How far from whole pixels a move of the view may be and still move the kept frame.
+const WHOLE_PIXEL_TOLERANCE: f64 = 1e-6;
+
 /// The kept frame, without what the pen shows on top.
 #[derive(Default)]
 pub(crate) struct FrameCache {
     kept: RefCell<Option<Kept>>,
     // The pen's overlay is drawn on a copy, so the kept frame stays clean.
     scratch: RefCell<Option<cairo::ImageSurface>>,
+    // The surface the kept frame is moved into when the view moves; the old one becomes it.
+    spare: RefCell<Option<cairo::ImageSurface>>,
     partial: Cell<usize>,
 }
 
@@ -42,9 +52,9 @@ struct Kept {
 }
 
 /// What makes two frames comparable: the same view of the same-looking page.
-#[derive(PartialEq)]
 struct Looks {
-    viewport: [u64; 3],
+    origin: (f64, f64),
+    zoom: u64,
     layout: (u32, u32),
     doc_bounds: [u64; 4],
     // The page's format, background and layout, as their JSON: not all compare directly.
@@ -68,17 +78,19 @@ impl FrameCache {
             .map(|layered| (Arc::clone(&layered.stroke), layered.stroke.bounds()))
             .collect();
         let mut kept = self.kept.borrow_mut();
-        let reusable = kept.as_mut().filter(|kept| kept.looks == looks);
-        match reusable.map(|kept| (changed_region(&kept.strokes, &strokes), kept)) {
-            Some((None, kept)) => kept.strokes = strokes,
-            Some((Some(changed), kept)) if small(changed, scene) => {
-                scene.draw_base(
-                    &kept.surface,
-                    &content.strokes,
-                    Some(pixel_aligned(changed, scene.viewport)),
-                )?;
+        let reused = match kept.as_mut() {
+            Some(kept) if kept.looks.same_view(&looks) => {
+                self.update_in_place(kept, scene, &content.strokes, &strokes)?
+            }
+            Some(kept) if kept.looks.same_but_origin(&looks) => {
+                self.update_moved(kept, scene, &content.strokes, &strokes)?
+            }
+            _ => false,
+        };
+        match kept.as_mut() {
+            Some(kept) if reused => {
+                kept.looks = looks;
                 kept.strokes = strokes;
-                self.partial.set(self.partial.get() + 1);
             }
             _ => {
                 let surface = new_surface(scene.layout.width, scene.layout.height)?;
@@ -89,6 +101,87 @@ impl FrameCache {
         }
         let kept = kept.as_mut().expect("a frame is kept by now");
         self.finish(scene, kept, out)
+    }
+
+    /// Redraws where the strokes changed on the kept frame of the same view; false when a
+    /// whole frame is cheaper.
+    fn update_in_place(
+        &self,
+        kept: &Kept,
+        scene: &Scene<'_>,
+        content: &[LayeredStroke],
+        strokes: &[(Arc<Stroke>, Aabb)],
+    ) -> anyhow::Result<bool> {
+        let Some(changed) = changed_region(&kept.strokes, strokes, None) else {
+            return Ok(true);
+        };
+        if !small(&[changed], scene) {
+            return Ok(false);
+        }
+        scene.draw_base(&kept.surface, content, Some(pixel_aligned(changed, scene.viewport)))?;
+        self.partial.set(self.partial.get() + 1);
+        Ok(true)
+    }
+
+    /// Moves the kept frame along with a view that moved by whole pixels, then draws the
+    /// strips that came into view and what changed on the rest; false when it can't or a
+    /// whole frame is cheaper.
+    fn update_moved(
+        &self,
+        kept: &mut Kept,
+        scene: &Scene<'_>,
+        content: &[LayeredStroke],
+        strokes: &[(Arc<Stroke>, Aabb)],
+    ) -> anyhow::Result<bool> {
+        let viewport = scene.viewport;
+        let (from_x, from_y) = kept.looks.origin;
+        let shift = Vector2::new(from_x - viewport.x, from_y - viewport.y);
+        let (dx, dy) = (shift.x * viewport.zoom, shift.y * viewport.zoom);
+        let whole = |px: f64| (px - px.round()).abs() <= WHOLE_PIXEL_TOLERANCE;
+        if !(whole(dx) && whole(dy)) {
+            return Ok(false);
+        }
+        let view = scene.viewport_bounds();
+        let before = Aabb::new(view.mins + shift, view.maxs + shift);
+        let Some(stayed) = before.intersection(&view) else {
+            return Ok(false);
+        };
+        let mut regions = came_into_view(view, before);
+        // What came into view is drawn with its strip; only changes where the frame stayed
+        // count, or strokes leaving and coming in at opposite edges would span it all.
+        regions.extend(changed_region(&kept.strokes, strokes, Some(stayed)));
+        if !small(&regions, scene) {
+            return Ok(false);
+        }
+        let moved = self.spare_surface(scene)?;
+        {
+            let cx = cairo::Context::new(&moved)?;
+            cx.set_operator(cairo::Operator::Source);
+            kept.surface.flush();
+            cx.set_source_surface(&kept.surface, dx.round(), dy.round())?;
+            cx.paint()?;
+        }
+        let old = std::mem::replace(&mut kept.surface, moved);
+        *self.spare.borrow_mut() = Some(old);
+        for region in regions {
+            scene.draw_base(&kept.surface, content, Some(pixel_aligned(region, viewport)))?;
+        }
+        self.partial.set(self.partial.get() + 1);
+        Ok(true)
+    }
+
+    /// The spare surface if it has the frame's size, or a new one.
+    fn spare_surface(&self, scene: &Scene<'_>) -> anyhow::Result<cairo::ImageSurface> {
+        let layout = scene.layout;
+        match self.spare.borrow_mut().take() {
+            Some(surface)
+                if u32::try_from(surface.width()) == Ok(layout.width)
+                    && u32::try_from(surface.height()) == Ok(layout.height) =>
+            {
+                Ok(surface)
+            }
+            _ => new_surface(layout.width, layout.height),
+        }
     }
 
     /// Puts the pen's overlay on a copy of the kept frame and hands the pixels out.
@@ -120,22 +213,48 @@ impl Looks {
         let Viewport { x, y, zoom } = scene.viewport;
         let bounds = scene.doc_bounds;
         Self {
-            viewport: [x, y, zoom].map(f64::to_bits),
+            origin: (x, y),
+            zoom: zoom.to_bits(),
             layout: (scene.layout.width, scene.layout.height),
             doc_bounds: [bounds.mins.x, bounds.mins.y, bounds.maxs.x, bounds.maxs.y]
                 .map(f64::to_bits),
             page: serde_json::to_string(&scene.looks()).unwrap_or_default(),
         }
     }
+
+    /// The same view of the same-looking page.
+    fn same_view(&self, other: &Self) -> bool {
+        self.same_but_origin(other)
+            && self.origin.0.to_bits() == other.origin.0.to_bits()
+            && self.origin.1.to_bits() == other.origin.1.to_bits()
+    }
+
+    /// The same page at the same zoom and size, maybe seen from elsewhere.
+    fn same_but_origin(&self, other: &Self) -> bool {
+        self.zoom == other.zoom
+            && self.layout == other.layout
+            && self.doc_bounds == other.doc_bounds
+            && self.page == other.page
+    }
 }
 
-/// Where `now` differs from `before`: the bounds of the strokes that came, went or changed.
-fn changed_region(before: &[(Arc<Stroke>, Aabb)], now: &[(Arc<Stroke>, Aabb)]) -> Option<Aabb> {
+/// Where `now` differs from `before`: the bounds of the strokes that came, went or changed,
+/// only the part `within` it if given.
+fn changed_region(
+    before: &[(Arc<Stroke>, Aabb)],
+    now: &[(Arc<Stroke>, Aabb)],
+    within: Option<Aabb>,
+) -> Option<Aabb> {
     let mut gone: HashMap<*const Stroke, Aabb> =
         before.iter().map(|(stroke, bounds)| (Arc::as_ptr(stroke), *bounds)).collect();
     let mut changed: Option<Aabb> = None;
-    let mut add =
-        |bounds: Aabb| changed = Some(changed.map_or(bounds, |region| region.merged(&bounds)));
+    let mut add = |bounds: Aabb| {
+        let Some(bounds) = within.map_or(Some(bounds), |within| bounds.intersection(&within))
+        else {
+            return;
+        };
+        changed = Some(changed.map_or(bounds, |region| region.merged(&bounds)));
+    };
     for (stroke, bounds) in now {
         match gone.remove(&Arc::as_ptr(stroke)) {
             Some(old) if old == *bounds => {}
@@ -152,14 +271,28 @@ fn changed_region(before: &[(Arc<Stroke>, Aabb)], now: &[(Arc<Stroke>, Aabb)]) -
     changed
 }
 
-/// Whether redrawing `region` is cheaper than drawing the frame whole.
-fn small(region: Aabb, scene: &Scene<'_>) -> bool {
+/// Whether redrawing `regions` is cheaper than drawing the frame whole.
+fn small(regions: &[Aabb], scene: &Scene<'_>) -> bool {
     let view = scene.viewport_bounds();
-    let Some(shown) = region.intersection(&view) else {
-        return true;
-    };
     let area = |bounds: Aabb| bounds.extents().x * bounds.extents().y;
-    area(shown) <= MOST_OF_THE_VIEW * area(view)
+    let shown: f64 = regions.iter().filter_map(|region| region.intersection(&view)).map(area).sum();
+    shown <= MOST_OF_THE_VIEW * area(view)
+}
+
+/// The parts of `view` that `before` didn't show, as up to four strips.
+fn came_into_view(view: Aabb, before: Aabb) -> Vec<Aabb> {
+    let mut strips = Vec::new();
+    let mut strip = |mins: Vector2, maxs: Vector2| {
+        if mins.x < maxs.x && mins.y < maxs.y {
+            strips.push(Aabb::new(mins, maxs));
+        }
+    };
+    let (v, b) = (view, before);
+    strip(v.mins, Vector2::new(b.mins.x.min(v.maxs.x), v.maxs.y));
+    strip(Vector2::new(b.maxs.x.max(v.mins.x), v.mins.y), v.maxs);
+    strip(v.mins, Vector2::new(v.maxs.x, b.mins.y.min(v.maxs.y)));
+    strip(Vector2::new(v.mins.x, b.maxs.y.max(v.mins.y)), v.maxs);
+    strips
 }
 
 /// `region` grown to whole device pixels, with a margin, in document coordinates.

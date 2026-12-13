@@ -122,11 +122,65 @@ fn undo_looks_the_same_as_a_whole_frame() {
 }
 
 #[test]
-fn another_view_is_drawn_whole() {
+fn scrolling_by_whole_pixels_moves_the_frame_and_looks_the_same() {
+    for (from, to) in [
+        // Down, past rows of lines leaving at the top and coming in at the bottom.
+        (AT, Viewport { y: 30.0, ..AT }),
+        // Sideways and up at once.
+        (Viewport { x: 40.0, y: 60.0, ..AT }, Viewport { x: 23.0, y: 37.0, ..AT }),
+        // Zoomed in, 20 pixels: a step that isn't whole in document units.
+        (Viewport { zoom: 1.5, ..AT }, Viewport { y: 20.0 / 1.5, zoom: 1.5, ..AT }),
+    ] {
+        let mut document = written();
+        frame(&mut document, from);
+
+        let moved = frame(&mut document, to);
+
+        assert_eq!(document.frames.partial_frames(), 1, "{from:?} → {to:?}");
+        assert_same(&moved, &whole(&mut document, to));
+    }
+}
+
+#[test]
+fn an_edit_while_scrolling_looks_the_same() {
+    let mut document = written();
+    frame(&mut document, AT);
+    let across: Vec<(f64, f64)> = (0..15).map(|i| (205.0, 140.0 + 4.0 * f64::from(i))).collect();
+    pen(&mut document, Tool::Eraser, &across);
+
+    let to = Viewport { y: 25.0, ..AT };
+    let moved = frame(&mut document, to);
+
+    assert_eq!(document.frames.partial_frames(), 1);
+    assert_same(&moved, &whole(&mut document, to));
+}
+
+#[test]
+fn scrolling_by_part_of_a_pixel_is_drawn_whole() {
     let mut document = written();
     frame(&mut document, AT);
 
-    frame(&mut document, Viewport { y: 30.0, ..AT });
+    frame(&mut document, Viewport { y: 30.4, ..AT });
+
+    assert_eq!(document.frames.partial_frames(), 0);
+}
+
+#[test]
+fn another_zoom_is_drawn_whole() {
+    let mut document = written();
+    frame(&mut document, AT);
+
+    frame(&mut document, Viewport { zoom: 1.25, ..AT });
+
+    assert_eq!(document.frames.partial_frames(), 0);
+}
+
+#[test]
+fn scrolling_most_of_the_view_away_is_drawn_whole() {
+    let mut document = written();
+    frame(&mut document, AT);
+
+    frame(&mut document, Viewport { y: 300.0, ..AT });
 
     assert_eq!(document.frames.partial_frames(), 0);
 }

@@ -206,9 +206,13 @@ internal class ViewportController(context: Context) {
     private fun pageFitZoom(): Double = (width / pageWidth).coerceIn(MIN_ZOOM, MAX_ZOOM)
 
     /** Keeps the view where the engine's camera can follow it. */
+    /** [v] kept within the document's range, its corner on whole screen pixels. */
     private fun clamp(v: Viewport): Viewport {
         val range = offsetRange(v.zoom) ?: return v
-        return v.copy(x = v.x.coerceIn(range.minX, range.maxX), y = v.y.coerceIn(range.minY, range.maxY))
+        return v.copy(
+            x = onPixelGrid(v.x.coerceIn(range.minX, range.maxX), v.zoom),
+            y = onPixelGrid(v.y.coerceIn(range.minY, range.maxY), v.zoom),
+        )
     }
 
     /**
