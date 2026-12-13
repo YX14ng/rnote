@@ -153,28 +153,32 @@ mod imp {
                     )
                     .expect("Could not convert u32 to MeasureUnit.");
                     if unit != self.unit.get() {
-                        self.configure_spinner(unit, self.dpi.get());
-                        obj.set_value(MeasureUnit::convert_measurement(
+                        // Converted before the spinner takes the new unit's range, which would
+                        // otherwise clamp the old value first (upstream #1777).
+                        let converted = MeasureUnit::convert_measurement(
                             self.value.get(),
                             self.unit.get(),
                             self.dpi.get(),
                             unit,
                             self.dpi.get(),
-                        ));
+                        );
+                        self.configure_spinner(unit, self.dpi.get());
+                        obj.set_value(converted);
                         self.unit.replace(unit);
                     }
                 }
                 "dpi" => {
                     let dpi = value.get::<f64>().expect("The value must be of type 'f64'");
                     if dpi != self.dpi.get() {
-                        self.configure_spinner(self.unit.get(), dpi);
-                        obj.set_value(MeasureUnit::convert_measurement(
+                        let converted = MeasureUnit::convert_measurement(
                             self.value.get(),
                             self.unit.get(),
                             self.dpi.get(),
                             self.unit.get(),
                             dpi,
-                        ));
+                        );
+                        self.configure_spinner(self.unit.get(), dpi);
+                        obj.set_value(converted);
                         self.dpi.replace(dpi);
                     }
                 }
