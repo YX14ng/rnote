@@ -22,16 +22,23 @@ const BUDGET_PIXELS: u64 = 20_000_000;
 const STEPS_PER_OCTAVE: f64 = 2.0;
 
 /// The rasters of the images drawn lately, least recently used first.
+///
+/// The budget gives way to the last frame: what it showed is kept even past it, or two pages
+/// on screen that don't fit together would push each other out and be rasterized again on
+/// every frame.
 pub(crate) struct ImageLayer {
     budget: u64,
     rasters: RefCell<Vec<Raster>>,
     rasterized: Cell<usize>,
+    frame: Cell<u64>,
 }
 
 struct Raster {
     key: Key,
     pixels: u64,
     surface: cairo::ImageSurface,
+    /// The last frame that drew it.
+    frame: u64,
 }
 
 /// The image (the same allocation, at the same place) and the scale it was rasterized at.
@@ -51,7 +58,23 @@ impl Default for ImageLayer {
 impl ImageLayer {
     /// A layer keeping up to `budget` pixels; 0 draws every image from its source.
     pub(crate) fn with_budget(budget: u64) -> Self {
-        Self { budget, rasters: RefCell::new(Vec::new()), rasterized: Cell::new(0) }
+        Self {
+            budget,
+            rasters: RefCell::new(Vec::new()),
+            rasterized: Cell::new(0),
+            frame: Cell::new(0),
+        }
+    }
+
+    /// A new frame starts: what the frames before the last drew goes to make room.
+    pub(crate) fn begin_frame(&self) {
+        let last = self.frame.get();
+        let mut rasters = self.rasters.borrow_mut();
+        let mut total: u64 = rasters.iter().map(|raster| raster.pixels).sum();
+        while total > self.budget && rasters.first().is_some_and(|raster| raster.frame != last) {
+            total -= rasters.remove(0).pixels;
+        }
+        self.frame.set(last.wrapping_add(1));
     }
 
     /// Whether `stroke` is drawn by this layer: a PDF page or a picture.
@@ -98,7 +121,7 @@ impl ImageLayer {
             }
         };
         paint(cx, &surface, bounds, scale)?;
-        self.keep(Raster { key, pixels: size, surface });
+        self.keep(Raster { key, pixels: size, surface, frame: self.frame.get() });
         Ok(())
     }
 
@@ -109,13 +132,9 @@ impl ImageLayer {
         Some(rasters.remove(at).surface)
     }
 
+    /// Keeps `raster` as the most recent; room is made when the next frame begins.
     fn keep(&self, raster: Raster) {
-        let mut rasters = self.rasters.borrow_mut();
-        rasters.push(raster);
-        let mut total: u64 = rasters.iter().map(|raster| raster.pixels).sum();
-        while total > self.budget && rasters.len() > 1 {
-            total -= rasters.remove(0).pixels;
-        }
+        self.rasters.borrow_mut().push(raster);
     }
 }
 

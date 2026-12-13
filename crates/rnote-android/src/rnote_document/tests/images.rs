@@ -83,6 +83,43 @@ fn bitmap_pages_stay_cached_however_far_one_zooms_in() {
     assert_eq!(document.images.rasterizations(), first);
 }
 
+/// At a zoom where two pages on screen don't fit in the budget together (the tablet held
+/// sideways, a page as wide as the screen), each frame used to drop one page to keep the
+/// other and so rasterized both again, every frame, while scrolling past where they meet.
+#[test]
+fn two_pages_on_screen_stay_cached_even_over_the_budget() {
+    for vector in [true, false] {
+        let mut document = with_pdf(vector);
+        // A page is 1123 × 1587, rasterized at 0.5 for the zoom: about 446 000 pixels.
+        let one_page = 500_000;
+        document.images = ImageLayer::with_budget(one_page);
+        let across_two_pages = Viewport { y: 900.0, ..VIEW };
+
+        render(&mut document, across_two_pages);
+        let first = document.images.rasterizations();
+        render(&mut document, Viewport { y: 910.0, ..across_two_pages });
+
+        assert_eq!(first, 2, "vector: {vector}: the view should show two pages");
+        assert_eq!(document.images.rasterizations(), first, "vector: {vector}");
+    }
+}
+
+#[test]
+fn pages_left_behind_make_room_over_the_budget() {
+    let mut document = with_pdf(true);
+    // At zoom 1 a page is rasterized at 1123 × 1587, about 1 780 000 pixels.
+    document.images = ImageLayer::with_budget(2_000_000);
+    let first_page = Viewport { x: 0.0, y: 0.0, zoom: 1.0 };
+    let third_page = Viewport { y: 3300.0, ..first_page };
+
+    render(&mut document, first_page);
+    render(&mut document, third_page);
+    assert_eq!(document.images.rasterizations(), 2);
+    render(&mut document, first_page);
+
+    assert_eq!(document.images.rasterizations(), 3, "the first page should have made room");
+}
+
 /// A 40 × 20 photo whose EXIF data says to turn it a quarter: upright it is 20 × 40.
 const TURNED_PHOTO: &[u8] = include_bytes!("../../tests/fixtures/girada.jpg");
 

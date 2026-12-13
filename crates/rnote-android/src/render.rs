@@ -88,6 +88,7 @@ pub(crate) fn render_rgba(
     if layout.width == 0 || layout.height == 0 {
         return Ok(());
     }
+    images.begin_frame();
     let scene = Scene { engine, tiles, images, doc_bounds, viewport, layout };
     match frames {
         Some(frames) => frames.render(&scene, out),
