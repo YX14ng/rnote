@@ -109,7 +109,10 @@ impl From<image::DynamicImage> for Image {
         let pixel_width = dynamic_image.width();
         let pixel_height = dynamic_image.height();
         let memory_format = ImageMemoryFormat::R8g8b8a8Premultiplied;
-        let data = glib::Bytes::from_owned(dynamic_image.into_rgba8().to_vec());
+        // Decoders give straight alpha; the images are kept and drawn premultiplied.
+        let mut pixels = dynamic_image.into_rgba8().into_raw();
+        premultiply(&mut pixels);
+        let data = glib::Bytes::from_owned(pixels);
         let bounds = Aabb::new(
             Vector2::ZERO,
             Vector2::new(pixel_width as f64, pixel_height as f64),
@@ -216,7 +219,8 @@ impl Image {
             ImageMemoryFormat::R8g8b8a8Premultiplied => image::RgbaImage::from_vec(
                 self.pixel_width,
                 self.pixel_height,
-                self.data.to_vec(),
+                // Encoders expect straight alpha.
+                unpremultiplied(&self.data),
             )
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -388,4 +392,66 @@ pub(super) fn convert_image_bgra_to_rgba(_width: u32, _height: u32, mut bytes: V
         src[3] = alpha;
     }
     bytes
+}
+
+/// Scales the color of each RGBA pixel by its alpha.
+fn premultiply(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+}
+
+/// The RGBA pixels with each color divided by its alpha again.
+fn unpremultiplied(pixels: &[u8]) -> Vec<u8> {
+    let mut straight = pixels.to_vec();
+    for pixel in straight.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        if alpha == 0 {
+            pixel[..3].fill(0);
+            continue;
+        }
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    straight
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_pixel(rgba: [u8; 4]) -> Image {
+        Image::from(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba)),
+        ))
+    }
+
+    /// The pixels are drawn as premultiplied; a transparent pixel with color left in it
+    /// came out as a bright fringe around transparent PNGs (upstream #1007).
+    #[test]
+    fn imported_pixels_are_premultiplied() {
+        assert_eq!(
+            one_pixel([255, 255, 255, 0]).data.to_vec(),
+            vec![0, 0, 0, 0]
+        );
+        assert_eq!(
+            one_pixel([200, 100, 50, 128]).data.to_vec(),
+            vec![100, 50, 25, 128]
+        );
+    }
+
+    #[test]
+    fn exported_pixels_have_their_color_back() {
+        let buffer = one_pixel([200, 100, 50, 128]).into_imgbuf().unwrap();
+
+        let image::Rgba([r, g, b, a]) = *buffer.get_pixel(0, 0);
+        assert_eq!(a, 128);
+        for (got, want) in [(r, 200), (g, 100), (b, 50)] {
+            assert!(got.abs_diff(want) <= 1, "got {:?}", [r, g, b, a]);
+        }
+    }
 }
