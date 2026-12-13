@@ -135,6 +135,21 @@ impl PenHolder {
         )
     }
 
+    /// Whether the selector is dragging the selection to another place.
+    pub fn selector_translating(&self) -> bool {
+        matches!(
+            &self.current_pen,
+            Pen::Selector(selector)
+                if matches!(
+                    selector.state,
+                    super::selector::SelectorState::ModifySelection {
+                        modify_state: super::selector::ModifyState::Translate { .. },
+                        ..
+                    }
+                )
+        )
+    }
+
     pub fn current_pen_ref(&mut self) -> &Pen {
         &self.current_pen
     }

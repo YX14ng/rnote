@@ -21,7 +21,11 @@ use rnote_engine::strokes::Stroke;
 
 use rnote_engine::engine::strokecontent::LayeredStroke;
 
+use self::drag::{DragLayer, Split};
+
 use crate::render::{Scene, Viewport, copy_surface_to_rgba, new_surface};
+
+mod drag;
 
 /// Beyond this share of the view changed, a frame is drawn whole.
 const MOST_OF_THE_VIEW: f64 = 0.5;
@@ -40,6 +44,7 @@ pub(crate) struct FrameCache {
     scratch: RefCell<Option<cairo::ImageSurface>>,
     // The surface the kept frame is moved into when the view moves; the old one becomes it.
     spare: RefCell<Option<cairo::ImageSurface>>,
+    drag: DragLayer,
     partial: Cell<usize>,
 }
 
@@ -68,6 +73,12 @@ impl FrameCache {
         self.partial.get()
     }
 
+    /// How many frames were laid together from the page and a dragged selection.
+    #[cfg(test)]
+    pub(crate) fn dragged_frames(&self) -> usize {
+        self.drag.frames()
+    }
+
     /// Renders `scene` into `out` (see [`crate::render::render_rgba`]).
     pub(crate) fn render(&self, scene: &Scene<'_>, out: &mut [u8]) -> anyhow::Result<()> {
         let looks = Looks::of(scene);
@@ -78,6 +89,20 @@ impl FrameCache {
             .map(|layered| (Arc::clone(&layered.stroke), layered.stroke.bounds()))
             .collect();
         let mut kept = self.kept.borrow_mut();
+        if let Some(kept) = kept.as_mut().filter(|kept| kept.looks.same_view(&looks))
+            && let Some(split) = Split::of(scene, &content.strokes)
+            && self.drag.render(scene, &split, kept)?
+        {
+            // Without the selection: once the drag ends, it is drawn exactly where it landed.
+            kept.strokes = split.others();
+            // What the selector draws on top moves with the selection: it is in the layer.
+            return self.finish(scene, kept, out, false);
+        }
+        if self.drag.stop() {
+            // The kept frame has the selector's frame of the selection, wider than the
+            // strokes: the frame after a drag is drawn whole.
+            *kept = None;
+        }
         let reused = match kept.as_mut() {
             Some(kept) if kept.looks.same_view(&looks) => {
                 self.update_in_place(kept, scene, &content.strokes, &strokes)?
@@ -100,7 +125,7 @@ impl FrameCache {
             }
         }
         let kept = kept.as_mut().expect("a frame is kept by now");
-        self.finish(scene, kept, out)
+        self.finish(scene, kept, out, true)
     }
 
     /// Redraws where the strokes changed on the kept frame of the same view; false when a
@@ -184,8 +209,14 @@ impl FrameCache {
         }
     }
 
-    /// Puts the pen's overlay on a copy of the kept frame and hands the pixels out.
-    fn finish(&self, scene: &Scene<'_>, kept: &mut Kept, out: &mut [u8]) -> anyhow::Result<()> {
+    /// Puts the pen's overlay, `with_pen`, on a copy of the kept frame and hands the pixels out.
+    fn finish(
+        &self,
+        scene: &Scene<'_>,
+        kept: &mut Kept,
+        out: &mut [u8],
+        with_pen: bool,
+    ) -> anyhow::Result<()> {
         let layout = scene.layout;
         let mut scratch = self.scratch.borrow_mut();
         let fits = scratch.as_ref().is_some_and(|surface| {
@@ -203,7 +234,9 @@ impl FrameCache {
             cx.set_source_surface(&kept.surface, 0.0, 0.0)?;
             cx.paint()?;
         }
-        scene.draw_pen(copy)?;
+        if with_pen {
+            scene.draw_pen(copy)?;
+        }
         copy_surface_to_rgba(copy, out, layout)
     }
 }

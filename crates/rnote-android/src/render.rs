@@ -138,6 +138,36 @@ impl Scene<'_> {
         self.engine.extract_content_in_bounds_except(self.viewport_bounds(), writing)
     }
 
+    /// The strokes selected now, while the selector drags them to another place.
+    pub(crate) fn dragged_selection(&self) -> Option<Vec<LayeredStroke>> {
+        if !self.engine.penholder.selector_translating() {
+            return None;
+        }
+        self.engine.extract_selection_content().map(|content| content.strokes)
+    }
+
+    /// Draws `strokes` (ink and pictures) alone onto `surface`, as a whole frame would draw
+    /// them, leaving the rest of it as it is.
+    pub(crate) fn draw_ink(
+        &self,
+        surface: &cairo::ImageSurface,
+        strokes: &[LayeredStroke],
+    ) -> anyhow::Result<()> {
+        let cx = cairo::Context::new(surface).context("Creating the cairo context failed")?;
+        cx.scale(self.viewport.zoom, self.viewport.zoom);
+        cx.translate(-self.viewport.x, -self.viewport.y);
+        StrokeContent::default()
+            .with_strokes(strokes.to_vec())
+            .with_bounds(self.viewport_bounds())
+            .draw_onto_paper_to_cairo(
+                &cx,
+                self.engine.document.config.background.color,
+                /* optimize_printing */ false,
+                /* margin */ 0.0,
+                /* image_scale */ self.viewport.zoom,
+            )
+    }
+
     /// Draws the desk, the background, the page borders and `strokes` onto `surface`, all of
     /// it or only `region` (document coordinates), which is then painted from scratch.
     pub(crate) fn draw_base(

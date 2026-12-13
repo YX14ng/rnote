@@ -64,8 +64,18 @@ fn whole(document: &mut RnoteDocument, viewport: Viewport) -> Vec<u8> {
 }
 
 fn assert_same(got: &[u8], want: &[u8]) {
+    assert_close(got, want, 1);
+}
+
+fn assert_close(got: &[u8], want: &[u8], most: u8) {
     let worst = got.iter().zip(want).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
-    assert!(worst <= 1, "pixels differ by up to {worst}");
+    assert!(worst <= most, "pixels differ by up to {worst}");
+}
+
+/// A frame of a drag, laid together from the page and the selection with the selector's
+/// translucent highlight over it, each kept in 8 bits: a level more off than drawn at once.
+fn assert_like_dragged(got: &[u8], want: &[u8]) {
+    assert_close(got, want, 2);
 }
 
 fn pen(document: &mut RnoteDocument, tool: Tool, points: &[(f64, f64)]) {
@@ -183,4 +193,77 @@ fn scrolling_most_of_the_view_away_is_drawn_whole() {
     frame(&mut document, Viewport { y: 300.0, ..AT });
 
     assert_eq!(document.frames.partial_frames(), 0);
+}
+
+/// The first rows selected with a lasso.
+fn with_rows_selected() -> RnoteDocument {
+    let mut document = written();
+    pen(
+        &mut document,
+        Tool::Selector,
+        &[(10.0, 15.0), (480.0, 15.0), (480.0, 100.0), (10.0, 100.0), (10.0, 15.0)],
+    );
+    document
+}
+
+fn drag_to(document: &mut RnoteDocument, x: f64, y: f64, time_ms: f64) {
+    let sample = PenSample { x, y, pressure: 1.0, time_ms };
+    document.handle_pen(PenPhase::Down, Tool::Selector, &[sample], IDENTITY, VIEW);
+}
+
+#[test]
+fn a_dragged_selection_is_laid_over_the_page_and_looks_the_same() {
+    let mut document = with_rows_selected();
+    frame(&mut document, AT);
+
+    for (i, (x, y)) in
+        [(100.0, 30.0), (107.0, 41.0), (121.0, 60.0), (140.0, 95.0)].into_iter().enumerate()
+    {
+        drag_to(&mut document, x, y, 8.0 * i as f64);
+        let dragged = frame(&mut document, AT);
+
+        assert_like_dragged(&dragged, &whole(&mut document, AT));
+    }
+    assert!(document.frames.dragged_frames() >= 3, "{}", document.frames.dragged_frames());
+}
+
+#[test]
+fn a_dropped_selection_is_drawn_where_it_landed() {
+    let mut document = with_rows_selected();
+    frame(&mut document, AT);
+    drag_to(&mut document, 100.0, 30.0, 0.0);
+    frame(&mut document, AT);
+    drag_to(&mut document, 131.0, 77.0, 8.0);
+    frame(&mut document, AT);
+
+    let up = PenSample { x: 131.0, y: 77.0, pressure: 1.0, time_ms: 16.0 };
+    document.handle_pen(PenPhase::Up, Tool::Selector, &[up], IDENTITY, VIEW);
+    let dropped = frame(&mut document, AT);
+
+    assert_same(&dropped, &whole(&mut document, AT));
+}
+
+#[test]
+fn a_dragged_selection_with_a_picture_looks_the_same() {
+    const PHOTO: &[u8] = include_bytes!("../../tests/fixtures/girada.jpg");
+    let mut document = written();
+    // Pictures drawn from their source, as the dragged layer draws them.
+    document.images = crate::image_layer::ImageLayer::with_budget(0);
+    document.paste_image(PHOTO.to_vec(), Vector2::new(300.0, 60.0)).expect("pastes");
+    // Pasting selects the photo; the lasso takes it with the rows.
+    document.deselect_all();
+    pen(
+        &mut document,
+        Tool::Selector,
+        &[(10.0, 15.0), (480.0, 15.0), (480.0, 140.0), (10.0, 140.0), (10.0, 15.0)],
+    );
+    frame(&mut document, AT);
+
+    for (i, (x, y)) in [(100.0, 30.0), (109.0, 47.0), (127.0, 81.0)].into_iter().enumerate() {
+        drag_to(&mut document, x, y, 8.0 * i as f64);
+        let dragged = frame(&mut document, AT);
+
+        assert_like_dragged(&dragged, &whole(&mut document, AT));
+    }
+    assert!(document.frames.dragged_frames() >= 2, "{}", document.frames.dragged_frames());
 }
