@@ -128,7 +128,11 @@ mod imp {
                 .build();
 
             // the order here is important: first files, then text
-            drop_target.set_types(&[gio::File::static_type(), glib::types::Type::STRING]);
+            drop_target.set_types(&[
+                gdk::FileList::static_type(),
+                gio::File::static_type(),
+                glib::types::Type::STRING,
+            ]);
 
             let regular_cursor_icon_name = String::from("cursor-dot-medium");
             let regular_cursor = gdk::Cursor::from_texture(
@@ -1443,7 +1447,23 @@ impl RnCanvas {
                     .transform_point2(Vector2::new(x, y));
                 let mut accept_drop = false;
 
-                if value.is::<gio::File>() {
+                if let Ok(list) = value.get::<gdk::FileList>() {
+                    // Several files at once go in one after the other, each a bit lower
+                    // and to the right, instead of only the first (upstream #1594).
+                    const STAGGER: f64 = 32.0;
+                    let files = list.files();
+                    accept_drop = !files.is_empty();
+                    glib::spawn_future_local(clone!(
+                        #[weak]
+                        appwindow,
+                        async move {
+                            for (i, file) in files.into_iter().enumerate() {
+                                let at = pos + Vector2::splat(STAGGER * i as f64);
+                                appwindow.open_file_w_dialogs(file, Some(at), true).await;
+                            }
+                        }
+                    ));
+                } else if value.is::<gio::File>() {
                     // In some scenarios, get() can fail with `UnexpectedNone` even though is() returned true, e.g. when dealing with trashed files.
                     match value.get::<gio::File>() {
                         Ok(file) => {
