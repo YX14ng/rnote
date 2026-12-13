@@ -6,6 +6,7 @@
 //! Then [TryFrom] can be implemented to allow conversions and chaining from older to newer versions.
 
 // Modules
+pub(crate) mod current;
 pub(crate) mod maj0min13;
 pub(crate) mod maj0min15;
 pub(crate) mod maj0min5patch8;
