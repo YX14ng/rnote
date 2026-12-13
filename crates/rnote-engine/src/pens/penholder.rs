@@ -47,6 +47,12 @@ pub struct PenHolder {
     toggle_pen_style: Option<PenStyle>,
     #[serde(skip)]
     prev_shortcut_key: Option<ShortcutKey>,
+    // Whether the pen touches the surface, as the last pen event said.
+    #[serde(skip)]
+    pen_down: bool,
+    // A temporary tool's button was released while drawing: it ends when the pen lifts.
+    #[serde(skip)]
+    release_override_on_up: bool,
 }
 
 impl Default for PenHolder {
@@ -59,6 +65,8 @@ impl Default for PenHolder {
             progress: PenProgress::Idle,
             toggle_pen_style: None,
             prev_shortcut_key: None,
+            pen_down: false,
+            release_override_on_up: false,
         }
     }
 }
@@ -236,6 +244,18 @@ impl PenHolder {
             .current_pen
             .handle_event(event.clone(), now, engine_view);
         widget_flags |= wf | self.handle_pen_progress(event_result.progress, engine_view);
+
+        match event {
+            PenEvent::Down { .. } => self.pen_down = true,
+            PenEvent::Up { .. } | PenEvent::Proximity { .. } | PenEvent::Cancel => {
+                self.pen_down = false;
+            }
+            PenEvent::KeyPressed { .. } | PenEvent::Text { .. } => {}
+        }
+        if self.release_override_on_up && !self.pen_down {
+            self.release_override_on_up = false;
+            widget_flags |= self.release_style_override(engine_view);
+        }
 
         if !event_result.handled {
             let (propagate, wf) = self.handle_pen_event_global(event, now, engine_view);
@@ -488,6 +508,44 @@ impl PenHolder {
         (propagate, widget_flags)
     }
 
+    /// Handle a released shortcut key: the temporary tool of a pen button lasts while the
+    /// button is held, or until the pen lifts if it was drawing (upstream #1346).
+    pub fn handle_released_shortcut_key(
+        &mut self,
+        shortcut_key: ShortcutKey,
+        _now: Instant,
+        engine_view: &mut EngineViewMut,
+    ) -> WidgetFlags {
+        let temporary = matches!(
+            engine_view
+                .config
+                .pens_config
+                .get_shortcut_action(shortcut_key),
+            Some(ShortcutAction::ChangePenStyle {
+                mode: ShortcutMode::Temporary,
+                ..
+            })
+        );
+        if !temporary {
+            return WidgetFlags::default();
+        }
+        if self.pen_down {
+            self.release_override_on_up = true;
+            return WidgetFlags::default();
+        }
+        self.release_style_override(engine_view)
+    }
+
+    /// Goes back from a temporary tool to the chosen one.
+    fn release_style_override(&mut self, engine_view: &mut EngineViewMut) -> WidgetFlags {
+        let mut widget_flags = WidgetFlags::default();
+        if self.pen_mode_state.take_style_override().is_some() {
+            widget_flags.refresh_ui = true;
+            widget_flags |= self.reinstall_pen_current_style(engine_view);
+        }
+        widget_flags
+    }
+
     fn handle_pen_progress(
         &mut self,
         progress: PenProgress,
@@ -500,10 +558,7 @@ impl PenHolder {
             PenProgress::InProgress => {}
             PenProgress::Finished => {
                 // take the style override when pen is finished
-                if self.pen_mode_state.take_style_override().is_some() {
-                    widget_flags.refresh_ui = true;
-                    widget_flags |= self.reinstall_pen_current_style(engine_view);
-                }
+                widget_flags |= self.release_style_override(engine_view);
             }
         }
 
@@ -563,3 +618,6 @@ fn new_pen(pen_style: PenStyle) -> Pen {
         PenStyle::Tools => Pen::Tools(Tools::default()),
     }
 }
+
+#[cfg(test)]
+mod tests;
