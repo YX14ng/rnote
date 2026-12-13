@@ -238,6 +238,11 @@ impl PenBehaviour for Brush {
                                 brushstroke.extend_w_segments(segments);
                                 widget_flags.store_modified = true;
                             }
+                            // Drawing looks strokes up by their bounds, which have to
+                            // follow the stroke as it grows (upstream #897).
+                            engine_view
+                                .store
+                                .update_bounds_for_stroke(*current_stroke_key);
 
                             engine_view.store.append_rendering_last_segments(
                                 engine_view.tasks_tx.clone(),
@@ -260,6 +265,11 @@ impl PenBehaviour for Brush {
                                 brushstroke.extend_w_segments(segments);
                                 widget_flags.store_modified = true;
                             }
+                            // Drawing looks strokes up by their bounds, which have to
+                            // follow the stroke as it grows (upstream #897).
+                            engine_view
+                                .store
+                                .update_bounds_for_stroke(*current_stroke_key);
 
                             engine_view.store.append_rendering_last_segments(
                                 engine_view.tasks_tx.clone(),
@@ -417,5 +427,44 @@ fn new_builder(
         PenPathBuilderType::Simple => Box::new(PenPathSimpleBuilder::start(element, now)),
         PenPathBuilderType::Curved => Box::new(PenPathCurvedBuilder::start(element, now)),
         PenPathBuilderType::Modeled => Box::new(PenPathModeledBuilder::start(element, now)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Engine;
+    use crate::pens::PenMode;
+    use p2d::bounding_volume::Aabb;
+    use p2d::math::Vector2;
+    use rnote_compose::PenEvent;
+    use rnote_compose::penpath::Element;
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    /// The strokes drawn on screen are looked up by their bounds; a stroke still being
+    /// written has to be found where it reached, not only where it started (upstream #897).
+    #[test]
+    fn a_stroke_being_written_is_found_where_it_reached() {
+        let mut engine = Engine::default();
+        let start = Instant::now();
+        for step in 0..=100 {
+            let element = Element::new(Vector2::new(100.0, 100.0 + 40.0 * f64::from(step)), 0.5);
+            let event = PenEvent::Down {
+                element,
+                modifier_keys: HashSet::new(),
+            };
+            let now = start + Duration::from_millis(5 * step as u64);
+            let _ = engine.handle_pen_event(event, Some(PenMode::Pen), now);
+        }
+
+        let near_the_tip = Aabb::new(Vector2::new(90.0, 3790.0), Vector2::new(110.0, 3810.0));
+
+        assert_eq!(
+            engine
+                .store
+                .keys_unordered_intersecting_bounds(near_the_tip)
+                .len(),
+            1
+        );
     }
 }

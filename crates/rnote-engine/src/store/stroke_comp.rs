@@ -139,6 +139,14 @@ impl StrokeStore {
         }
     }
 
+    /// Updates where the spatial index finds the stroke, e.g. while it is being written,
+    /// without regenerating its hitboxes or its rendering.
+    pub(crate) fn update_bounds_for_stroke(&mut self, key: StrokeKey) {
+        if let Some(stroke) = self.stroke_components.get(key) {
+            self.key_tree.update_with_key(key, stroke.bounds());
+        }
+    }
+
     /// Updates the strokes geometries.
     ///
     /// The strokes then need to update their rendering.
