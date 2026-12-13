@@ -680,9 +680,10 @@ impl RnAppWindow {
 
                 let canvas = wrapper.canvas();
                 let viewport_center = canvas.engine_ref().camera.viewport_center();
-                let new_zoom = f64::from(wrapper.scroller().width())
-                    / (wrapper.canvas().engine_ref().document.config.format.width()
-                        + 2.0 * Camera::OVERSHOOT_HORIZONTAL);
+                let new_zoom = Camera::zoom_to_fit_width(
+                    &canvas.engine_ref().document,
+                    f64::from(wrapper.scroller().width()),
+                );
                 let mut widget_flags = canvas.engine_mut().zoom_w_timeout(new_zoom);
                 widget_flags |= canvas
                     .engine_mut()

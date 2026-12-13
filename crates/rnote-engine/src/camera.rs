@@ -134,6 +134,22 @@ impl Camera {
         widget_flags
     }
 
+    /// The zoom at which the document's width and its side margins fill `view_width`
+    /// pixels, within the zoom limits.
+    pub fn zoom_to_fit_width(doc: &Document, view_width: f64) -> f64 {
+        let margins = match doc.config.layout {
+            Layout::FixedSize | Layout::ContinuousVertical => 2.0 * Self::OVERSHOOT_HORIZONTAL,
+            Layout::SemiInfinite => Self::OVERSHOOT_HORIZONTAL,
+            Layout::Infinite => 0.0,
+        };
+        let zoom = (view_width - margins) / doc.config.format.width();
+        if zoom.is_finite() {
+            zoom.clamp(Self::ZOOM_MIN, Self::ZOOM_MAX)
+        } else {
+            Self::ZOOM_MIN
+        }
+    }
+
     /// The minimum and maximum surface bounds (document including overshoot) in surface coordinate space.
     pub fn surface_mins_maxs(&self, doc: &Document) -> (Vector2, Vector2) {
         let total_zoom = self.total_zoom();
@@ -390,6 +406,29 @@ impl Camera {
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
+
+    /// Fitting the page's width leaves the page and its margins exactly as wide as the
+    /// view, with no horizontal scrolling (upstream #844).
+    #[test]
+    fn zoom_to_fit_width_fills_the_view_with_page_and_margins() {
+        let mut doc = Document::default();
+        doc.config.layout = Layout::FixedSize;
+        // One page across, as fixed-size documents are laid out.
+        doc.width = doc.config.format.width();
+
+        let zoom = Camera::zoom_to_fit_width(&doc, 900.0);
+        let camera = Camera::default().with_zoom(zoom);
+        let (mins, maxs) = camera.surface_mins_maxs(&doc);
+
+        assert_relative_eq!(maxs[0] - mins[0], 900.0, epsilon = 1e-9);
+    }
+
+    #[test]
+    fn zoom_to_fit_width_stays_within_the_zoom_limits() {
+        let doc = Document::default();
+
+        assert_eq!(Camera::zoom_to_fit_width(&doc, 100.0), Camera::ZOOM_MIN);
+    }
 
     #[test]
     fn transform_vec() {
