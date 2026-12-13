@@ -192,6 +192,13 @@ impl RnoteDocument {
         )
     }
 
+    /// Lets go of what is kept between frames (the rasters of PDF pages and pictures, the last
+    /// frame), e.g. when the system runs short of memory; the next frame makes them again.
+    pub fn trim_caches(&mut self) {
+        self.images = ImageLayer::default();
+        self.frames = FrameCache::default();
+    }
+
     /// Like [`Self::render_rgba`], always drawn whole and without touching the kept frame:
     /// for other views of the document, e.g. the thumbnails of its pages.
     pub fn render_rgba_whole(

@@ -120,6 +120,21 @@ fn pages_left_behind_make_room_over_the_budget() {
     assert_eq!(document.images.rasterizations(), 3, "the first page should have made room");
 }
 
+/// When Android runs short of memory with the app in the background, the rasters and the
+/// kept frame go; the next frame is made again from the document and looks the same.
+#[test]
+fn trimmed_caches_are_made_again_and_look_the_same() {
+    let mut document = with_pdf(true);
+    let before = render(&mut document, VIEW);
+
+    document.trim_caches();
+    assert_eq!(document.images.rasterizations(), 0);
+    let after = render(&mut document, VIEW);
+
+    assert!(document.images.rasterizations() > 0, "the pages were not rasterized again");
+    assert!(before == after, "the frame changed");
+}
+
 /// A 40 × 20 photo whose EXIF data says to turn it a quarter: upright it is 20 × 40.
 const TURNED_PHOTO: &[u8] = include_bytes!("../../tests/fixtures/girada.jpg");
 

@@ -3,6 +3,7 @@ package io.github.yx14ng.rnote.viewer
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -165,6 +166,14 @@ class MainActivity : Activity() {
         if (documentOpen && editState.modified && !guard.changesDiscarded) {
             saver.autosave()
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // In the background and the system short of memory: the PDF rasters and the kept frame
+        // are the biggest part of what the app holds, and are made again on coming back.
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) renderer.trimCaches()
     }
 
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {

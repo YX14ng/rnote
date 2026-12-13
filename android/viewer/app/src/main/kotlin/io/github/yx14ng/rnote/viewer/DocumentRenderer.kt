@@ -58,6 +58,9 @@ internal class DocumentRenderer : AutoCloseable {
     /** Reads something from the document, after every operation submitted before. */
     fun <T> query(task: (NativeDocument) -> T, onResult: (Result<T>) -> Unit) = submit(onResult, task)
 
+    /** Lets go of what the document keeps between frames, if one is open. */
+    fun trimCaches() = submit<Unit>({}) { current -> current.trimCaches() }
+
     /** Applies [brush] to the strokes drawn from now on. */
     fun setBrush(brush: Brush) = submit<Unit>({}) { current -> current.setBrush(brush) }
 

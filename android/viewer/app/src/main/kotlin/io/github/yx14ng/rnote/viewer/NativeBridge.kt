@@ -172,6 +172,9 @@ internal object NativeBridge {
     /** Marks the document as having unsaved changes. Returns the packed editing state. */
     @JvmStatic external fun markModified(handle: Long): Int
 
+    /** Lets go of the rasters and the frame kept between frames; the next one makes them again. */
+    @JvmStatic external fun trimCaches(handle: Long)
+
     @JvmStatic external fun undo(handle: Long): Int
 
     @JvmStatic external fun redo(handle: Long): Int

@@ -325,6 +325,9 @@ internal class NativeDocument private constructor(private var handle: Long) : Au
 
     fun markModified(): EditState = EditState.fromFlags(NativeBridge.markModified(checkOpen()))
 
+    /** Lets go of what is kept between frames, e.g. when the system runs short of memory. */
+    fun trimCaches() = NativeBridge.trimCaches(checkOpen())
+
     /** The number of sheets, or null for a document without sheets (an infinite note). */
     fun pageCount(): Int? = NativeBridge.pageCount(checkOpen()).takeIf { it >= 0 }
 
