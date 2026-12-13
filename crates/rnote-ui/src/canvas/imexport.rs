@@ -2,7 +2,7 @@
 use super::RnCanvas;
 use crate::RnAppWindow;
 use futures::channel::oneshot;
-use gtk4::{gio, prelude::*};
+use gtk4::{gio, glib, prelude::*};
 use p2d::math::Vector2;
 use rnote_compose::ext::Vector2Ext;
 use rnote_engine::WidgetFlags;
@@ -330,8 +330,30 @@ impl RnCanvas {
             self.set_unsaved_changes(false);
         }
         self.set_save_in_progress(false);
+        self.stop_expecting_write_soon();
 
         Ok(true)
+    }
+
+    /// Lets the file watcher see changes by others again once the events of this save are
+    /// through. The file is written beside and renamed over, so no write to it ever arrives
+    /// to clear the flag, and changes or a removal by another program went unnoticed.
+    fn stop_expecting_write_soon(&self) {
+        // Longer than the watcher's debounce, so this save's own events are still ignored.
+        const SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+        glib::timeout_add_local_once(
+            SETTLE,
+            glib::clone!(
+                #[weak(rename_to = canvas)]
+                self,
+                move || {
+                    // A newer save expects its own write.
+                    if !canvas.save_in_progress() {
+                        canvas.set_output_file_expect_write(false);
+                    }
+                }
+            ),
+        );
     }
 
     pub(crate) async fn export_doc(
