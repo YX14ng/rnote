@@ -1,4 +1,4 @@
-//! Rendering while strokes change (upstream #1805).
+//! Rendering while strokes change and across undo and redo (upstream #1805).
 
 use crate::Engine;
 use crate::engine::EngineTask;
@@ -8,6 +8,7 @@ use crate::strokes::{ShapeStroke, Stroke};
 use p2d::math::Vector2;
 use rnote_compose::Style;
 use rnote_compose::shapes::{Line, Shape};
+use std::time::Instant;
 
 fn line_at(y: f64) -> Stroke {
     let line = Line {
@@ -15,6 +16,27 @@ fn line_at(y: f64) -> Stroke {
         end: Vector2::new(100.0, y),
     };
     Stroke::ShapeStroke(ShapeStroke::new(Shape::Line(line), Style::default()))
+}
+
+/// Undoing a stroke must not render again every other stroke on screen, PDF pages
+/// included: only what the undo changed.
+#[test]
+fn undo_keeps_the_rendering_of_strokes_it_did_not_change() {
+    let mut engine = Engine::default();
+    let kept = engine.store.insert_stroke(line_at(10.0), None);
+    let _ = engine.store.record(Instant::now());
+    engine
+        .store
+        .replace_rendering_with_images(kept, GeneratedContentImages::Full(vec![]));
+    let _ = engine.store.insert_stroke(line_at(50.0), None);
+    let _ = engine.store.record(Instant::now());
+
+    let _ = engine.store.undo(Instant::now());
+
+    assert_eq!(
+        engine.store.render_comp_state(kept),
+        Some(RenderCompState::Complete)
+    );
 }
 
 /// A render started before a change finishes after it: its images are of the stroke as

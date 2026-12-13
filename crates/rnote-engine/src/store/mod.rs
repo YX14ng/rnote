@@ -177,6 +177,7 @@ impl StrokeStore {
 
     /// Import the given history entry and replaces the current state with it.
     fn import_history_entry(&mut self, history_entry: HistoryEntry) {
+        let previous_strokes = Arc::clone(&self.stroke_components);
         self.stroke_components = Arc::clone(&history_entry.stroke_components);
         self.trash_components = Arc::clone(&history_entry.trash_components);
         self.chrono_components = Arc::clone(&history_entry.chrono_components);
@@ -189,8 +190,19 @@ impl StrokeStore {
         // This ensures that we are able to continue displaying the strokes after undo/redo while they are rerendered.
         self.rebuild_retain_valid_keys_render_components();
 
-        let all_strokes = self.stroke_keys_unordered();
-        self.set_rendering_dirty_for_strokes(&all_strokes);
+        // Strokes are copied on write while the history holds them, so the same pointer means
+        // the same stroke: only the others need rendering again.
+        let changed_strokes: Vec<StrokeKey> = self
+            .stroke_components
+            .iter()
+            .filter(|&(key, stroke)| {
+                previous_strokes
+                    .get(key)
+                    .is_none_or(|previous| !Arc::ptr_eq(previous, stroke))
+            })
+            .map(|(key, _)| key)
+            .collect();
+        self.set_rendering_dirty_for_strokes(&changed_strokes);
     }
 
     /// Record the current state and save it in the history.
