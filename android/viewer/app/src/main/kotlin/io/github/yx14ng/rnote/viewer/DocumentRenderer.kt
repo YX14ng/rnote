@@ -96,10 +96,22 @@ internal class DocumentRenderer : AutoCloseable {
 
     /**
      * Serializes the document and hands the bytes to [write] without marking it as saved,
-     * e.g. for a recovery copy.
+     * e.g. for a recovery copy. Like [save], the bytes are made and written off the document
+     * thread, so drawing goes on meanwhile.
      */
-    fun saveCopy(fileName: String, write: (ByteArray) -> Unit, onResult: (Result<Unit>) -> Unit) =
-        submit(onResult) { current -> write(current.save(fileName)) }
+    fun saveCopy(fileName: String, write: (ByteArray) -> Unit, onResult: (Result<Unit>) -> Unit) {
+        onDocumentThread(onResult) {
+            val pending = runCatching { checkNotNull(document) { "No document is open" }.beginSave(fileName) }
+                .getOrElse { error ->
+                    mainHandler.post { onResult(Result.failure(error)) }
+                    return@onDocumentThread
+                }
+            writer.executeOrElse({
+                val written = runCatching { write(pending.bytes()) }
+                mainHandler.post { onResult(written) }
+            }) { mainHandler.post { onResult(Result.failure(closed())) } }
+        }
+    }
 
     /**
      * Renders [viewport] at [width] x [height] pixels.
