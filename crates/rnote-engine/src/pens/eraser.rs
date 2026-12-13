@@ -85,7 +85,7 @@ impl PenBehaviour for Eraser {
                 progress: PenProgress::Idle,
             },
             (EraserState::Down(current_element), PenEvent::Down { element, .. }) => {
-                widget_flags |= erase(element, engine_view);
+                widget_flags |= erase_from(*current_element, element, engine_view);
                 *current_element = element;
                 EventResult {
                     handled: true,
@@ -93,9 +93,9 @@ impl PenBehaviour for Eraser {
                     progress: PenProgress::InProgress,
                 }
             }
-            (EraserState::Down { .. }, PenEvent::Up { element, .. }) => {
-                widget_flags |=
-                    erase(element, engine_view) | engine_view.store.record(Instant::now());
+            (EraserState::Down(current_element), PenEvent::Up { element, .. }) => {
+                widget_flags |= erase_from(*current_element, element, engine_view)
+                    | engine_view.store.record(Instant::now());
                 self.state = EraserState::Up;
                 EventResult {
                     handled: true,
@@ -220,6 +220,24 @@ impl DrawableOnDoc for Eraser {
     }
 }
 
+/// Erases along the way from `from` to `to`, not only at `to`: a fast eraser reports
+/// samples farther apart than its own width (upstream #1247).
+fn erase_from(from: Element, to: Element, engine_view: &mut EngineViewMut) -> WidgetFlags {
+    // Steps of half the eraser's width overlap, so nothing in between is missed.
+    const MAX_STEPS: f64 = 500.0;
+    let step = (engine_view.config.pens_config.eraser_config.width * 0.5).max(0.5);
+    let steps = ((to.pos - from.pos).length() / step)
+        .ceil()
+        .clamp(1.0, MAX_STEPS);
+    let mut widget_flags = WidgetFlags::default();
+    for i in 1..=steps as usize {
+        let share = i as f64 / steps;
+        let pos = from.pos + (to.pos - from.pos) * share;
+        widget_flags |= erase(Element::new(pos, to.pressure), engine_view);
+    }
+    widget_flags
+}
+
 fn erase(element: Element, engine_view: &mut EngineViewMut) -> WidgetFlags {
     // the widget_flags.store_modified flag is set in the `.trash_..()` methods
     let mut widget_flags = WidgetFlags::default();
@@ -255,4 +273,67 @@ fn erase(element: Element, engine_view: &mut EngineViewMut) -> WidgetFlags {
     }
 
     widget_flags
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Engine;
+    use crate::pens::PenMode;
+    use crate::pens::pensconfig::eraserconfig::EraserStyle;
+    use crate::strokes::{ShapeStroke, Stroke};
+    use p2d::math::Vector2;
+    use rnote_compose::shapes::{Line, Shape};
+    use rnote_compose::{PenEvent, Style, penpath::Element};
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    /// Rubs from `from` to `to` in one jump, as a fast eraser reports it.
+    fn rub_across(style: EraserStyle) -> bool {
+        let mut engine = Engine::default();
+        engine.config.write().pens_config.eraser_config.style = style;
+        let line = Line {
+            start: Vector2::new(500.0, 0.0),
+            end: Vector2::new(500.0, 40.0),
+        };
+        let key = engine.store.insert_stroke(
+            Stroke::ShapeStroke(ShapeStroke::new(Shape::Line(line), Style::default())),
+            None,
+        );
+        let start = Instant::now();
+        for (i, x) in [100.0, 900.0].into_iter().enumerate() {
+            let element = Element::new(Vector2::new(x, 20.0), 0.5);
+            let modifier_keys = HashSet::new();
+            let event = if i == 0 {
+                PenEvent::Down {
+                    element,
+                    modifier_keys,
+                }
+            } else {
+                PenEvent::Up {
+                    element,
+                    modifier_keys,
+                }
+            };
+            let now = start + Duration::from_millis(10 * i as u64);
+            let _ = engine.handle_pen_event(event, Some(PenMode::Eraser), now);
+        }
+        engine.store.trashed(key) == Some(true)
+            || engine.store.stroke_keys_unordered().len() != 1
+            || engine
+                .store
+                .bounds_for_strokes(&[key])
+                .is_none_or(|b| b.extents()[1] < 40.0)
+    }
+
+    /// Between two samples far apart the eraser still passed over what lies between them
+    /// (upstream #1247).
+    #[test]
+    fn a_fast_eraser_takes_what_it_passed_over() {
+        assert!(rub_across(EraserStyle::TrashCollidingStrokes));
+    }
+
+    #[test]
+    fn a_fast_splitting_eraser_cuts_what_it_passed_over() {
+        assert!(rub_across(EraserStyle::SplitCollidingStrokes));
+    }
 }
