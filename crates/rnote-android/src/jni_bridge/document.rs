@@ -2,7 +2,7 @@
 
 use jni::EnvUnowned;
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JByteArray, JClass, JDoubleArray, JObject, JString};
+use jni::objects::{JByteArray, JClass, JDoubleArray, JObject};
 use jni::sys::{jdouble, jint, jlong};
 
 use super::common::{
@@ -197,25 +197,6 @@ pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_renderWho
             let (pixels, layout) = bitmap.pixels_mut();
             document.render_rgba_whole(Viewport { x, y, zoom }, layout, pixels)?;
             Ok(())
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// `static native byte[] save(long handle, String fileName)`
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_save<'caller>(
-    mut unowned_env: EnvUnowned<'caller>,
-    _class: JClass<'caller>,
-    handle: jlong,
-    file_name: JString<'caller>,
-) -> JByteArray<'caller> {
-    unowned_env
-        .with_env(|env| -> Result<JByteArray<'caller>, BridgeError> {
-            // SAFETY: `handle` comes from `NativeDocument`, which upholds the module invariants.
-            let document = unsafe { document_from_handle(handle) }?;
-            let file_name = file_name.try_to_string(env)?;
-            let bytes = document.save_to_bytes(&file_name)?;
-            Ok(env.byte_array_from_slice(&bytes)?)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

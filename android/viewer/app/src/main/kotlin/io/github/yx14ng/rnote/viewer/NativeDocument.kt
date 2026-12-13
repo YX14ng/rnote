@@ -357,9 +357,6 @@ internal class NativeDocument private constructor(private var handle: Long) : Au
 
     fun setBrush(brush: Brush) = NativeBridge.setBrush(checkOpen(), brush.color, brush.width)
 
-    /** Serializes the document; call [markSaved] once the bytes are written. */
-    fun save(fileName: String): ByteArray = NativeBridge.save(checkOpen(), fileName)
-
     /** Takes the document as it is now to save it; the bytes are made off its thread. */
     fun beginSave(fileName: String): PendingSave {
         val save = NativeBridge.saveBegin(checkOpen(), fileName)

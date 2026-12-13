@@ -179,10 +179,6 @@ internal object NativeBridge {
     /** Sets the color (an `android.graphics.Color` int) and width of new brush strokes. */
     @JvmStatic external fun setBrush(handle: Long, argb: Int, width: Double)
 
-    /** Serializes the document as an `.rnote` file. */
-    @JvmStatic external fun save(handle: Long, fileName: String): ByteArray
-
-    /** Marks the document as saved, once the bytes from [save] are written. */
     /**
      * Starts exporting the document as a PDF titled [title], a page per sheet; on the
      * document's thread. The export handle goes to [pdfExportFinish] or [pdfExportCancel].
