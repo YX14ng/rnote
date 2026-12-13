@@ -71,7 +71,15 @@ internal object NativeBridge {
     @JvmStatic external fun inkPendingOf(strokes: Long, indexPath: String, language: String): String
 
     @JvmStatic external fun inkAddAll(indexPath: String, language: String, readingsJson: String)
-    @JvmStatic external fun inkSearch(handle: Long, indexPath: String, query: String): String
+
+    /** Takes the writing and the text boxes out on the document's thread, for [inkSearchRun]. */
+    @JvmStatic external fun inkSearchBegin(handle: Long): Long
+
+    /**
+     * Where [query] is in what [inkSearchBegin] took, as JSON, in reading order; on any thread.
+     * Frees [search], which must not be used again.
+     */
+    @JvmStatic external fun inkSearchRun(search: Long, indexPath: String, query: String): String
     @JvmStatic external fun inkLanguage(indexPath: String, fallback: String): String
 
     /** The selection's bounds as `[minX, minY, maxX, maxY]`, or empty if nothing is selected. */

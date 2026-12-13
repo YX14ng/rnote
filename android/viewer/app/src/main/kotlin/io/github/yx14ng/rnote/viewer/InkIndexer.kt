@@ -122,6 +122,9 @@ internal class InkIndexer(
         if (indexFile != null && (state == ModelState.Offline || state is ModelState.Failed)) prepareModel()
     }
 
+    /** Runs [task] on the thread that writes the index, e.g. a search that reads it. */
+    fun runAside(task: Runnable) = writer.execute(task)
+
     /** Stops reading for good: the editor is gone. */
     fun close() {
         stop()

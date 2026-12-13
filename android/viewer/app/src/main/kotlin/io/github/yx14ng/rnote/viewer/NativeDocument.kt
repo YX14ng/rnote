@@ -304,9 +304,8 @@ internal class NativeDocument private constructor(private var handle: Long) : Au
     /** The pen strokes, taken out for [NativeBridge.inkPendingOf], which must get them exactly once. */
     fun inkStrokes(): Long = NativeBridge.inkStrokes(checkOpen())
 
-    /** Where [query] is in the read writing and the text boxes, as JSON, in reading order. */
-    fun inkSearch(indexPath: String, query: String): String =
-        NativeBridge.inkSearch(checkOpen(), indexPath, query)
+    /** Takes the writing and the text boxes out for a search; see [NativeBridge.inkSearchRun]. */
+    fun beginInkSearch(): Long = NativeBridge.inkSearchBegin(checkOpen())
 
     /** A page more at the end, in a document of pages; not undoable. */
     fun addPage(): EditState = EditState.fromFlags(NativeBridge.addPage(checkOpen()))

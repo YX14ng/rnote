@@ -38,27 +38,15 @@ impl RnoteDocument {
 
     /// Where `query` is in the writing read into the index at `index_path` and in the text
     /// boxes, in reading order, as JSON: `[{"rects": [[left, top, right, bottom], ...]}]`.
+    #[cfg(test)]
     pub(crate) fn ink_search_json(&self, index_path: &Path, query: &str) -> anyhow::Result<String> {
-        let current = fragments::fragments(&self.ink_strokes());
-        let index = InkIndex::stored(index_path).unwrap_or_else(|| InkIndex::empty(""));
-        let texts = self.text_strokes();
-        let typed: Vec<TypedText> = texts
-            .iter()
-            .map(|(text, bounds)| TypedText { text: text.text.clone(), bounds: *bounds })
-            .collect();
-        let list: Vec<_> = search::search(&index, &current, &typed, query)
-            .into_iter()
-            .map(|hit| {
-                let rects = match hit {
-                    Hit::Ink { rects } => rects,
-                    Hit::Typed { text, range, bounds } => {
-                        typed_rects(&texts[text].0, range).unwrap_or_else(|| vec![bounds])
-                    }
-                };
-                json!({ "rects": rects })
-            })
-            .collect();
-        Ok(serde_json::to_string(&list)?)
+        self.begin_ink_search().run_json(index_path, query)
+    }
+
+    /// Takes the writing and the text boxes for a search that runs apart from the document,
+    /// see [`InkSearch::run_json`]; reading the writing into fragments is the slow part.
+    pub(crate) fn begin_ink_search(&self) -> InkSearch {
+        InkSearch { strokes: self.ink_strokes(), texts: self.text_strokes() }
     }
 
     /// The text boxes with their bounds.
@@ -79,11 +67,47 @@ impl RnoteDocument {
     }
 }
 
+/// The writing and the text boxes of a document as they were, to search on any thread.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct InkSearch {
+    strokes: Vec<InkStroke>,
+    texts: Vec<(TextStroke, [f64; 4])>,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl InkSearch {
+    /// Where `query` is in the writing read into the index at `index_path` and in the text
+    /// boxes, in reading order, as JSON: `[{"rects": [[left, top, right, bottom], ...]}]`.
+    pub(crate) fn run_json(&self, index_path: &Path, query: &str) -> anyhow::Result<String> {
+        let current = fragments::fragments(&self.strokes);
+        let index = InkIndex::stored(index_path).unwrap_or_else(|| InkIndex::empty(""));
+        let typed: Vec<TypedText> = self
+            .texts
+            .iter()
+            .map(|(text, bounds)| TypedText { text: text.text.clone(), bounds: *bounds })
+            .collect();
+        let list: Vec<_> = search::search(&index, &current, &typed, query)
+            .into_iter()
+            .map(|hit| {
+                let rects = match hit {
+                    Hit::Ink { rects } => rects,
+                    Hit::Typed { text, range, bounds } => {
+                        typed_rects(&self.texts[text].0, range).unwrap_or_else(|| vec![bounds])
+                    }
+                };
+                json!({ "rects": rects })
+            })
+            .collect();
+        Ok(serde_json::to_string(&list)?)
+    }
+}
+
 fn hundredths(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
 /// Where the bytes `range` of `text` are on the page, a rectangle per line they cover.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn typed_rects(text: &TextStroke, range: std::ops::Range<usize>) -> Option<Vec<[f64; 4]>> {
     let len = text.text.len();
     let start = GraphemeCursor::new(range.start, len, true);

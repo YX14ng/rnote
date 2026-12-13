@@ -92,11 +92,26 @@ internal class InkSearch(
         }
         // Without an index (a notebook with no file yet), only the text boxes.
         val index = (ink.indexFile ?: File(File(context.cacheDir, "ink"), "none.json")).path
-        renderer.query({ document -> parse(document.inkSearch(index, text)) }) { result ->
-            if (text != query || !showing) return@query
-            result
-                .onSuccess { found -> show(found, quiet) }
-                .onFailure { error -> Log.w(TAG, "Searching failed", error) }
+        // Only taking the writing out needs the document's thread, which also draws the frames
+        // and takes the pen; reading it into fragments and searching go aside.
+        renderer.query({ document -> document.beginInkSearch() }) { taken ->
+            val search = taken.getOrElse { error ->
+                Log.w(TAG, "Searching failed", error)
+                return@query
+            }
+            val queued = runCatching {
+                ink.runAside {
+                    val result = runCatching { parse(NativeBridge.inkSearchRun(search, index, text)) }
+                    main.post {
+                        if (text != query || !showing) return@post
+                        result
+                            .onSuccess { found -> show(found, quiet) }
+                            .onFailure { error -> Log.w(TAG, "Searching failed", error) }
+                    }
+                }
+            }
+            // Closed meanwhile: the search goes unrun and unfreed, a small loss at the end.
+            queued.onFailure { error -> Log.w(TAG, "Searching failed", error) }
         }
     }
 

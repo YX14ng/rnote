@@ -11,7 +11,7 @@ use jni::sys::jlong;
 use super::common::{BridgeError, document_from_handle};
 use crate::ink_index::fragments::InkStroke;
 use crate::ink_index::store::{self, InkIndex};
-use crate::rnote_document::pending_json;
+use crate::rnote_document::{InkSearch, pending_json};
 
 /// `static native long inkStrokes(long handle)`: the pen strokes of the document, taken out
 /// on its thread for [`inkPendingOf`], which frees them. Only that call may use the result.
@@ -82,23 +82,46 @@ pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_inkAddAll
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// `static native String inkSearch(long handle, String indexPath, String query)`: where the
-/// query is, as JSON `[{"rects": [[left, top, right, bottom], ...]}]` in reading order.
+/// `static native long inkSearchBegin(long handle)`: the writing and the text boxes of the
+/// document, taken out on its thread for [`inkSearchRun`], which frees them.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_inkSearch<'caller>(
+pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_inkSearchBegin<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     handle: jlong,
+) -> jlong {
+    unowned_env
+        .with_env(|_env| -> Result<jlong, BridgeError> {
+            // SAFETY: `handle` comes from `NativeDocument`, which upholds the module invariants.
+            let document = unsafe { document_from_handle(handle) }?;
+            Ok(Box::into_raw(Box::new(document.begin_ink_search())) as jlong)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// `static native String inkSearchRun(long search, String indexPath, String query)`: where
+/// the query is in what `inkSearchBegin` took, as JSON `[{"rects": [[left, top, right,
+/// bottom], ...]}]` in reading order, on any thread; frees `search`, which must not be used
+/// again.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_yx14ng_rnote_viewer_NativeBridge_inkSearchRun<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    search: jlong,
     index_path: JString<'caller>,
     query: JString<'caller>,
 ) -> JObject<'caller> {
+    if search == 0 {
+        return JObject::null();
+    }
+    // SAFETY: Non-zero handles come from `Box::into_raw` in `inkSearchBegin`, and `InkSearch`
+    // hands each one to this call exactly once.
+    let search = unsafe { Box::from_raw(search as *mut InkSearch) };
     unowned_env
         .with_env(|env| -> Result<JObject<'caller>, BridgeError> {
-            // SAFETY: `handle` comes from `NativeDocument`, which upholds the module invariants.
-            let document = unsafe { document_from_handle(handle) }?;
             let index_path = index_path.try_to_string(env)?;
             let query = query.try_to_string(env)?;
-            let json = document.ink_search_json(Path::new(&index_path), &query)?;
+            let json = search.run_json(Path::new(&index_path), &query)?;
             Ok(env.new_string(json)?.into())
         })
         .resolve::<ThrowRuntimeExAndDefault>()

@@ -93,3 +93,22 @@ fn highlighter_strokes_are_not_writing() {
 
     assert_eq!(strokes.len(), 1, "only the solid stroke: {strokes:?}");
 }
+
+/// The search takes the writing and the text boxes on the document's thread and runs apart
+/// from it, on another thread, so the pen goes on meanwhile; it finds what was there when it
+/// was taken.
+#[test]
+fn a_search_runs_apart_on_what_the_document_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = dir.path().join("none.json");
+    let mut document = plain_document();
+    document.paste_text("hola", Vector2::new(0.0, 0.0));
+
+    let search = document.begin_ink_search();
+    document.paste_text("hola", Vector2::new(0.0, 300.0));
+    let found =
+        std::thread::spawn(move || search.run_json(&index, "hola").unwrap()).join().unwrap();
+
+    let hits = serde_json::from_str::<serde_json::Value>(&found).unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1, "{hits}");
+}
