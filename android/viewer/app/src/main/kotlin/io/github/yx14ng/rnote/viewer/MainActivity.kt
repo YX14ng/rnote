@@ -702,8 +702,8 @@ class MainActivity : Activity() {
     }
 
     /** Saved: a library notebook goes to Drive a few seconds later. */
-    private fun onSaved(state: EditState) {
-        autosave.saved()
+    private fun onSaved(state: EditState, tookMs: Long) {
+        autosave.saved(tookMs)
         updateEditState(state)
         if (libraryPath != null) SyncManager.syncSoon(this)
     }

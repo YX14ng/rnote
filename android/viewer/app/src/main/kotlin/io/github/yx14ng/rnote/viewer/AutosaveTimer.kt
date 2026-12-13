@@ -24,8 +24,11 @@ internal class AutosaveTimer(
         wake()
     }
 
-    /** The notebook was saved: nothing is due until it changes again. */
-    fun saved() = schedule.saved()
+    /** The notebook was saved, in [tookMs]: nothing is due until it changes again. */
+    fun saved(tookMs: Long) {
+        schedule.saved()
+        schedule.saveTook(tookMs)
+    }
 
     /** Another notebook, or none: what was due belonged to the one before. */
     fun stop() {

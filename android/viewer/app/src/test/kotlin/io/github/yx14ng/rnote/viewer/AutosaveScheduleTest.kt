@@ -38,4 +38,34 @@ class AutosaveScheduleTest {
         schedule.edited(9_000)
         assertEquals(9_000 + AutosaveSchedule.IDLE_MS, schedule.dueAt())
     }
+
+    @Test
+    fun aSlowSaveWaitsLongerForAPause() {
+        val schedule = AutosaveSchedule()
+        schedule.saveTook(3_000)
+
+        schedule.edited(1_000)
+
+        assertEquals(1_000 + 3_000 * AutosaveSchedule.SAVE_COST_FACTOR, schedule.dueAt())
+    }
+
+    @Test
+    fun aQuickSaveKeepsTheShortWait() {
+        val schedule = AutosaveSchedule()
+        schedule.saveTook(200)
+
+        schedule.edited(1_000)
+
+        assertEquals(1_000 + AutosaveSchedule.IDLE_MS, schedule.dueAt())
+    }
+
+    @Test
+    fun aSlowSaveStillSavesWithinTheMinute() {
+        val schedule = AutosaveSchedule()
+        schedule.saveTook(30_000)
+
+        schedule.edited(1_000)
+
+        assertEquals(1_000 + AutosaveSchedule.MAX_UNSAVED_MS, schedule.dueAt())
+    }
 }

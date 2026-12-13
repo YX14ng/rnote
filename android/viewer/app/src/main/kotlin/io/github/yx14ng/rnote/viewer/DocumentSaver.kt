@@ -3,6 +3,7 @@ package io.github.yx14ng.rnote.viewer
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import org.json.JSONObject
@@ -19,7 +20,8 @@ internal class DocumentSaver(
     private val context: Context,
     private val renderer: DocumentRenderer,
     private val recovery: Recovery,
-    private val onSaved: (EditState) -> Unit,
+    /** Runs once saved, with how long the save took in milliseconds. */
+    private val onSaved: (EditState, Long) -> Unit,
     private val requestSaveAs: () -> Unit,
 ) {
     /** The file the document was opened from or last saved to, if any. */
@@ -113,12 +115,13 @@ internal class DocumentSaver(
             }
             Unit
         }
+        val started = SystemClock.uptimeMillis()
         renderer.save(documentName, write) { result ->
             result
                 .onSuccess { state ->
                     written?.let(::applyLibraryWrite)
                     if (recoveryClaim.mayClear()) recovery.clear()
-                    onSaved(state)
+                    onSaved(state, SystemClock.uptimeMillis() - started)
                     if (!quiet) {
                         Toast.makeText(context, R.string.saved, Toast.LENGTH_SHORT).show()
                     }
