@@ -18,6 +18,10 @@ pub(crate) const RENDER_IMAGE_SCALE_TOLERANCE: f64 = 0.01;
 /// Used when checking rendering for new zooms or a moved viewport.
 /// There is a trade off: a larger value will consume more memory, a smaller value will mean more stuttering on zooms and when moving the view.
 pub const VIEWPORT_EXTENTS_MARGIN_FACTOR: f64 = 0.4;
+/// The factor for which the viewport is extended to find the strokes whose rendering is kept
+/// though they aren't rendered anymore: going back to them shows them at once instead of after
+/// rendering them again, which takes long for PDF pages (upstream #1597).
+pub const VIEWPORT_EXTENTS_KEEP_FACTOR: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RenderCompState {
@@ -299,8 +303,13 @@ impl StrokeStore {
                 let viewport_extended =
                     viewport.extend_by(viewport.extents() * VIEWPORT_EXTENTS_MARGIN_FACTOR);
 
-                // skip and clear image buffer if stroke is not in viewport
+                // skip, and clear the image buffer if the stroke is far from the viewport
                 if !viewport_extended.intersects(&stroke_bounds) {
+                    let viewport_kept =
+                        viewport.extend_by(viewport.extents() * VIEWPORT_EXTENTS_KEEP_FACTOR);
+                    if viewport_kept.intersects(&stroke_bounds) {
+                        continue;
+                    }
                     #[cfg(feature = "ui")]
                     {
                         render_comp.rendernodes = vec![];

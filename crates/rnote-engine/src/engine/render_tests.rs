@@ -1,4 +1,5 @@
-//! Rendering while strokes change and across undo and redo (upstream #1805).
+//! Rendering while strokes change, across undo and redo (upstream #1805), and while the view
+//! moves away (upstream #1597).
 
 use crate::Engine;
 use crate::engine::EngineTask;
@@ -79,5 +80,50 @@ fn a_render_from_before_a_change_is_dropped() {
     assert_eq!(
         engine.store.render_comp_state(key),
         Some(RenderCompState::Complete)
+    );
+}
+
+/// A view 100 × 100 at `top`; a line at y = 10 is rendered for views that reach it within
+/// 40 % of their size, and kept for views within one size of it (upstream #1597).
+fn view_at(top: f64) -> p2d::bounding_volume::Aabb {
+    p2d::bounding_volume::Aabb::new(Vector2::new(0.0, top), Vector2::new(100.0, top + 100.0))
+}
+
+fn rendered_line() -> (Engine, crate::store::StrokeKey) {
+    let mut engine = Engine::default();
+    let key = engine.store.insert_stroke(line_at(10.0), None);
+    engine
+        .store
+        .replace_rendering_with_images(key, GeneratedContentImages::Full(vec![]));
+    (engine, key)
+}
+
+#[test]
+fn a_stroke_just_out_of_view_keeps_its_rendering() {
+    let (mut engine, key) = rendered_line();
+
+    let tasks = engine.tasks_tx.clone();
+    engine
+        .store
+        .regenerate_rendering_in_viewport_threaded(tasks, false, view_at(100.0), 1.0);
+
+    assert_eq!(
+        engine.store.render_comp_state(key),
+        Some(RenderCompState::Complete)
+    );
+}
+
+#[test]
+fn a_stroke_far_out_of_view_lets_go_of_its_rendering() {
+    let (mut engine, key) = rendered_line();
+
+    let tasks = engine.tasks_tx.clone();
+    engine
+        .store
+        .regenerate_rendering_in_viewport_threaded(tasks, false, view_at(500.0), 1.0);
+
+    assert_eq!(
+        engine.store.render_comp_state(key),
+        Some(RenderCompState::Dirty)
     );
 }
