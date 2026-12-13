@@ -409,3 +409,22 @@ fn the_eraser_takes_the_width_chosen_within_the_engines_limits() {
     document.set_eraser_width(1e9);
     assert!(document.config.read().pens_config.eraser_config.width < 1e9);
 }
+
+/// A pen that leaves the surface without its lift being reported (it only hovers again)
+/// still ends the drag: the move is one step of its own to undo (upstream #1645).
+#[test]
+fn a_selection_drag_ended_by_hovering_is_undone_on_its_own() {
+    let mut document = plain_document();
+    document.set_brush(RED, 6.0);
+    draw_line(&mut document, 200.0);
+    lasso(&mut document, &[(80.0, 150.0), (330.0, 140.0), (320.0, 260.0), (90.0, 250.0)]);
+    let at = |y: f64| PenSample { x: 200.0, y, pressure: 1.0, time_ms: 0.0 };
+    let drag: Vec<PenSample> = (0..=10).map(|step| at(200.0 + 10.0 * f64::from(step))).collect();
+    document.handle_pen(PenPhase::Down, Tool::Selector, &drag, IDENTITY, VIEW);
+    document.handle_pen(PenPhase::Proximity, Tool::Selector, &[at(300.0)], IDENTITY, VIEW);
+
+    let undone = document.undo();
+
+    assert!(undone.can_undo, "the line itself should still be undoable, got {undone:?}");
+    assert_pixel_near(render_pixel(&mut document, 200.0, 200.0), [255, 0, 0, 255]);
+}

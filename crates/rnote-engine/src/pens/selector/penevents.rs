@@ -497,34 +497,8 @@ impl Selector {
                 selection,
                 selection_bounds,
             } => {
-                match modify_state {
-                    ModifyState::Translate { .. }
-                    | ModifyState::Rotate { .. }
-                    | ModifyState::Resize { .. } => {
-                        engine_view.store.update_geometry_for_strokes(selection);
-                        widget_flags |= engine_view
-                            .document
-                            .resize_autoexpand(engine_view.store, engine_view.camera);
-                        engine_view.store.regenerate_rendering_in_viewport_threaded(
-                            engine_view.tasks_tx.clone(),
-                            false,
-                            engine_view.camera.viewport(),
-                            engine_view.camera.image_scale(),
-                        );
-
-                        if let Some(new_bounds) = engine_view.store.bounds_for_strokes(selection) {
-                            *selection_bounds = new_bounds;
-                        }
-                        // We would need to update bounds held in the modify state, but since we transition into either
-                        // the up or hover state anyway that is not actually needed.
-
-                        widget_flags |= engine_view.store.record(Instant::now());
-                        widget_flags.store_modified = true;
-                    }
-                    _ => {}
-                }
-
-                *modify_state = ModifyState::Idle;
+                widget_flags |=
+                    finish_modifying(modify_state, selection, selection_bounds, engine_view);
 
                 EventResult {
                     handled: true,
@@ -542,9 +516,9 @@ impl Selector {
         element: Element,
         _modifier_keys: HashSet<ModifierKey>,
         _now: Instant,
-        _engine_view: &mut EngineViewMut,
+        engine_view: &mut EngineViewMut,
     ) -> (EventResult<PenProgress>, WidgetFlags) {
-        let widget_flags = WidgetFlags::default();
+        let mut widget_flags = WidgetFlags::default();
         self.pos = Some(element.pos);
 
         let event_result = match &mut self.state {
@@ -558,8 +532,14 @@ impl Selector {
                 propagate: EventPropagation::Stop,
                 progress: PenProgress::InProgress,
             },
-            SelectorState::ModifySelection { modify_state, .. } => {
-                *modify_state = ModifyState::Idle;
+            SelectorState::ModifySelection {
+                modify_state,
+                selection,
+                selection_bounds,
+            } => {
+                // The pen hovers again, so the drag is over even if its lift went missing.
+                widget_flags |=
+                    finish_modifying(modify_state, selection, selection_bounds, engine_view);
 
                 EventResult {
                     handled: true,
@@ -777,4 +757,37 @@ impl Selector {
 
         (event_result, widget_flags)
     }
+}
+
+/// Ends moving, rotating or resizing the selection: settles the strokes' geometry, renders
+/// them again and records the change as one step of the history.
+fn finish_modifying(
+    modify_state: &mut ModifyState,
+    selection: &[StrokeKey],
+    selection_bounds: &mut Aabb,
+    engine_view: &mut EngineViewMut,
+) -> WidgetFlags {
+    let mut widget_flags = WidgetFlags::default();
+    if matches!(
+        modify_state,
+        ModifyState::Translate { .. } | ModifyState::Rotate { .. } | ModifyState::Resize { .. }
+    ) {
+        engine_view.store.update_geometry_for_strokes(selection);
+        widget_flags |= engine_view
+            .document
+            .resize_autoexpand(engine_view.store, engine_view.camera);
+        engine_view.store.regenerate_rendering_in_viewport_threaded(
+            engine_view.tasks_tx.clone(),
+            false,
+            engine_view.camera.viewport(),
+            engine_view.camera.image_scale(),
+        );
+        if let Some(new_bounds) = engine_view.store.bounds_for_strokes(selection) {
+            *selection_bounds = new_bounds;
+        }
+        widget_flags |= engine_view.store.record(Instant::now());
+        widget_flags.store_modified = true;
+    }
+    *modify_state = ModifyState::Idle;
+    widget_flags
 }
