@@ -139,7 +139,47 @@ static MODELER_PARAMS: Lazy<ModelerParams> = Lazy::new(|| ModelerParams {
     ..ModelerParams::suggested()
 });
 
+/// The farthest apart, in document units, two consecutive inputs reach the modeler.
+///
+/// The modeler gives about one point per input, so a fast pen that samples far apart
+/// draws visible corners. Longer jumps are split into inputs along the way, which lets
+/// the modeled motion round them; slow writing stays below this and is unchanged.
+const MAX_INPUT_GAP: f64 = 2.0;
+
 impl PenPathModeledBuilder {
+    /// Feeds the modeler inputs on the way from the last element to `element`, as far
+    /// apart as [`MAX_INPUT_GAP`] at most and evenly spread in time.
+    fn fill_gap_to(&mut self, element: Element, now: Instant) {
+        let from = self.last_element;
+        let steps = ((element.pos - from.pos).length() / MAX_INPUT_GAP).ceil();
+        let Some(elapsed) = now.checked_duration_since(self.last_element_time) else {
+            return;
+        };
+        let start = self
+            .last_element_time
+            .duration_since(self.start_time)
+            .as_secs_f64();
+        for step in 1..steps as usize {
+            let share = step as f64 / steps;
+            let input = ModelerInput {
+                event_type: ModelerInputEventType::Move,
+                pos: (
+                    from.pos[0] + (element.pos[0] - from.pos[0]) * share,
+                    from.pos[1] + (element.pos[1] - from.pos[1]) * share,
+                ),
+                time: start + elapsed.as_secs_f64() * share,
+                pressure: from.pressure + (element.pressure - from.pressure) * share,
+            };
+            match self.stroke_modeler.update(input) {
+                Ok(results) => self.buffer.extend(results.into_iter().map(|r| {
+                    let (x, y) = r.pos;
+                    Element::new(Vector2::new(x, y), r.pressure)
+                })),
+                Err(_) => return,
+            }
+        }
+    }
+
     fn try_build_segments(&mut self) -> Option<Vec<Segment>> {
         if self.buffer.is_empty() {
             return None;
@@ -166,6 +206,7 @@ impl PenPathModeledBuilder {
         event_type: ModelerInputEventType,
         now: Instant,
     ) {
+        self.fill_gap_to(element, now);
         let modeler_input = ModelerInput {
             event_type,
             pos: (element.pos[0], element.pos[1]),
@@ -210,6 +251,7 @@ impl PenPathModeledBuilder {
                 };
             }
         }
+        self.last_element = element;
         self.last_element_time = now;
 
         // The prediction start is the last buffer element (which will get drained)
@@ -266,5 +308,94 @@ impl PenPathModeledBuilder {
                 error!("Updating stroke modeler failed while restarting, Err: {e:?}")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Constraints;
+    use std::collections::HashSet;
+    use std::time::Duration;
+
+    /// Draws a half circle of radius 150 sampled every 5 ms, `step` units apart along the
+    /// arc, and returns the positions the builder emitted.
+    fn half_circle(step: f64) -> (usize, Vec<Vector2>) {
+        let radius = 150.0;
+        let count = (std::f64::consts::PI * radius / step) as usize;
+        let at = |i: usize| {
+            let angle = i as f64 * step / radius;
+            Element::new(
+                Vector2::new(radius * angle.cos(), radius * angle.sin()),
+                0.5,
+            )
+        };
+        let start = Instant::now();
+        let mut builder = PenPathModeledBuilder::start(at(0), start);
+        let mut emitted = Vec::new();
+        for i in 1..=count {
+            let element = at(i);
+            let modifier_keys = HashSet::new();
+            let event = if i == count {
+                PenEvent::Up {
+                    element,
+                    modifier_keys,
+                }
+            } else {
+                PenEvent::Down {
+                    element,
+                    modifier_keys,
+                }
+            };
+            let now = start + Duration::from_millis(5 * i as u64);
+            let segments = match builder
+                .handle_event(event, now, Constraints::default())
+                .progress
+            {
+                BuilderProgress::EmitContinue(segments) | BuilderProgress::Finished(segments) => {
+                    segments
+                }
+                BuilderProgress::InProgress => Vec::new(),
+            };
+            emitted.extend(segments.into_iter().map(|segment| match segment {
+                Segment::LineTo { end } => end.pos,
+                other => panic!("unexpected segment {other:?}"),
+            }));
+        }
+        (count, emitted)
+    }
+
+    /// The largest change of direction between consecutive emitted segments, in degrees,
+    /// leaving out the last stretch where the model catches up with the lifted pen.
+    fn sharpest_turn(points: &[Vector2]) -> f64 {
+        let body = &points[..points.len() * 85 / 100];
+        body.windows(3)
+            .filter_map(|w| {
+                let (a, b) = (w[1] - w[0], w[2] - w[1]);
+                (a.length() > 1e-6 && b.length() > 1e-6).then(|| a.angle_to(b).abs().to_degrees())
+            })
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn fast_curves_come_out_round() {
+        let (_, points) = half_circle(15.0);
+
+        assert!(
+            sharpest_turn(&points) < 3.0,
+            "turns {:.1}°",
+            sharpest_turn(&points)
+        );
+    }
+
+    #[test]
+    fn slow_strokes_keep_one_point_per_sample() {
+        let (samples, points) = half_circle(0.5);
+
+        assert!(
+            points.len() <= samples + 25,
+            "{} points for {samples} samples",
+            points.len()
+        );
     }
 }
